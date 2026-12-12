@@ -20,7 +20,9 @@ Phase 1 features:
     /latihan 1:1        Recitation practice: the bot sends a verse and
                         the reciter's audio; reply with a voice note of
                         your reading and compare it with the reciter.
-                        (Automatic AI correction is planned for phase 2.)
+                        With AI correction configured (phase 2), the bot
+                        transcribes your voice note and checks it
+                        word by word against the verse.
     /bantuan            Help
 
 Data sources (free APIs):
@@ -41,11 +43,14 @@ Setup:
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import os
 import random
 import re
+import tempfile
+import unicodedata
 from datetime import date, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -533,6 +538,132 @@ async def qari_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     )
 
 
+
+# --------------------------------------------------------------------------- #
+# AI recitation correction (phase 2)
+# --------------------------------------------------------------------------- #
+#
+# The user's voice note is transcribed with Whisper (Arabic) and compared
+# word by word with the expected verse text. Two free options:
+#   1. Groq API (recommended): set GROQ_API_KEY in .env — free tier,
+#      fast, no heavy download. Get a key at https://console.groq.com
+#   2. Local faster-whisper: `pip install faster-whisper`, runs offline
+#      on your own computer (first run downloads the model).
+# If neither is configured, the bot falls back to phase-1 behaviour
+# (reciter comparison only).
+
+# Arabic diacritics (tashkeel) and tatweel to strip before comparing.
+_DIACRITICS_RE = re.compile(r"[\u064b-\u0652\u0670\u0640]")
+_LETTER_MAP = str.maketrans({
+    "إ": "ا", "أ": "ا", "آ": "ا", "ٱ": "ا",
+    "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي",
+})
+
+
+def normalize_arabic(text: str) -> list[str]:
+    """Normalize Arabic text into comparable words (no diacritics)."""
+    text = unicodedata.normalize("NFC", text)
+    text = _DIACRITICS_RE.sub("", text)
+    text = text.translate(_LETTER_MAP)
+    text = re.sub(r"[^\u0621-\u064a\s]", " ", text)
+    return [w for w in text.split() if w]
+
+
+def compare_recitation(expected_text: str, transcript: str) -> dict:
+    """Word-by-word comparison of a recitation against the verse text."""
+    expected = normalize_arabic(expected_text)
+    heard = normalize_arabic(transcript)
+    matcher = difflib.SequenceMatcher(a=expected, b=heard, autojunk=False)
+    correct, missing, wrong = [], [], []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            correct.extend(expected[i1:i2])
+        elif tag == "delete":
+            missing.extend(expected[i1:i2])
+        elif tag == "replace":
+            wrong.extend(zip(expected[i1:i2], heard[j1:j2]))
+            if (i2 - i1) > (j2 - j1):
+                missing.extend(expected[i1 + (j2 - j1):i2])
+        # "insert" = extra words the user added; ignored for scoring.
+    score = round(100 * len(correct) / len(expected)) if expected else 0
+    return {
+        "score": score,
+        "total": len(expected),
+        "correct": len(correct),
+        "missing": missing,
+        "wrong": wrong,
+        "heard": heard,
+    }
+
+
+def transcribe_voice(file_path: str) -> str | None:
+    """Transcribe an Arabic voice note with Whisper. None if unavailable."""
+    groq_key = os.getenv("GROQ_API_KEY", "")
+    if groq_key:
+        try:
+            from groq import Groq
+
+            client = Groq(api_key=groq_key)
+            with open(file_path, "rb") as audio:
+                result = client.audio.transcriptions.create(
+                    file=audio,
+                    model="whisper-large-v3",
+                    language="ar",
+                )
+            return result.text
+        except Exception as exc:  # noqa: BLE001 - report and fall back
+            logger.warning("Groq transcription failed: %s", exc)
+            return None
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return None
+    try:
+        model = WhisperModel(
+            os.getenv("WHISPER_MODEL", "small"), device="cpu",
+            compute_type="int8",
+        )
+        segments, _info = model.transcribe(file_path, language="ar")
+        return " ".join(segment.text for segment in segments).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Local Whisper transcription failed: %s", exc)
+        return None
+
+
+def format_correction(result: dict) -> str:
+    score = result["score"]
+    if score >= 90:
+        verdict = "🌟 *Masya Allah, bacaanmu sangat baik!*"
+    elif score >= 70:
+        verdict = "👏 *Bagus! Sedikit lagi menuju sempurna.*"
+    elif score >= 50:
+        verdict = "💪 *Terus berlatih, kamu sudah di jalur yang benar.*"
+    else:
+        verdict = "🌱 *Tidak apa-apa, semua penghafal mulai dari sini. Coba lagi pelan-pelan.*"
+    lines = [
+        "🤖 *Hasil Koreksi AI*",
+        "",
+        verdict,
+        f"Skor kata benar: *{score}%* ({result['correct']} dari {result['total']} kata)",
+    ]
+    if result["missing"]:
+        lines.append(
+            "\n⚠️ Kata yang terlewat: " + "، ".join(result["missing"])
+        )
+    if result["wrong"]:
+        pairs = "، ".join(
+            f"{heard} ← seharusnya {expected}"
+            for expected, heard in result["wrong"]
+        )
+        lines.append(f"\n🔁 Kata yang berbeda: {pairs}")
+    lines.append(
+        "\n_Catatan: koreksi AI memeriksa kata yang terbaca, belum "
+        "menilai tajwid secara detail. Tetap dengarkan qari dan "
+        "berguru langsung untuk penyempurnaan._"
+    )
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------------- #
 # Handlers: recitation practice (tahsin)
 # --------------------------------------------------------------------------- #
@@ -556,8 +687,8 @@ async def latihan(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "*voice note* bacaanmu untuk ayat yang sama. Setelah itu aku "
         "kirim lagi audio qari-nya supaya kamu bisa membandingkan "
         "bacaanmu dengan bacaan yang benar.\n\n"
-        "_(Koreksi otomatis dengan AI sedang disiapkan untuk fase "
-        "berikutnya.)_",
+        "Kalau koreksi AI aktif, aku juga akan memeriksa bacaanmu "
+        "kata per kata.",
         parse_mode=ParseMode.MARKDOWN,
     )
     await _send_verse(update, context, ref[0], ref[1])
@@ -575,15 +706,57 @@ async def voice_received(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     cfg.pop("latihan", None)
     save_settings(context.application.bot_data["settings"])
+    surah_no, ayat_no = pending["surah"], pending["ayat"]
+
     await update.message.reply_text(
-        "👏 *Bagus, bacaanmu sudah kuterima!*\n\n"
-        "Sekarang dengarkan lagi bacaan qari untuk ayat yang sama di "
-        "bawah ini, lalu bandingkan dengan bacaanmu: apakah makhraj, "
-        "panjang-pendek, dan dengungnya sudah sama?\n\n"
-        "Mau latihan lagi? Ketik /latihan <surah>:<ayat>.",
+        "👏 *Bacaanmu sudah kuterima!* Sebentar, aku periksa dulu...",
         parse_mode=ParseMode.MARKDOWN,
     )
-    await _send_verse(update, context, pending["surah"], pending["ayat"])
+
+    # Download the voice note and transcribe it (phase 2 AI correction).
+    transcript = None
+    tmp_path = None
+    try:
+        voice_file = await context.bot.get_file(update.message.voice.file_id)
+        with tempfile.NamedTemporaryFile(
+            suffix=".ogg", delete=False
+        ) as tmp:
+            tmp_path = tmp.name
+        await voice_file.download_to_drive(tmp_path)
+        transcript = transcribe_voice(tmp_path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Voice download/transcription failed: %s", exc)
+    finally:
+        if tmp_path:
+            Path(tmp_path).unlink(missing_ok=True)
+
+    if transcript:
+        try:
+            surah = fetch_surah(surah_no)
+            ayat = next(
+                a for a in surah["ayat"] if a["nomorAyat"] == ayat_no
+            )
+            result = compare_recitation(ayat["teksArab"], transcript)
+            await update.message.reply_text(
+                format_correction(result), parse_mode=ParseMode.MARKDOWN
+            )
+        except (requests.RequestException, RuntimeError, StopIteration) as exc:
+            logger.warning("Correction comparison failed: %s", exc)
+            transcript = None
+
+    if not transcript:
+        await update.message.reply_text(
+            "Koreksi AI belum aktif di bot ini, jadi kali ini kita "
+            "bandingkan manual dulu ya. Dengarkan lagi bacaan qari "
+            "untuk ayat yang sama di bawah ini, lalu bandingkan "
+            "dengan bacaanmu: makhraj, panjang-pendek, dan dengungnya.",
+        )
+
+    await update.message.reply_text(
+        "🎧 Ini contoh bacaan qari-nya. Mau latihan lagi? "
+        "Ketik /latihan <surah>:<ayat>.",
+    )
+    await _send_verse(update, context, surah_no, ayat_no)
 
 
 # --------------------------------------------------------------------------- #

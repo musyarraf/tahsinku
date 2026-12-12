@@ -15,12 +15,12 @@ A Telegram bot for **reading, listening to, and practicing Qur'an recitation (ta
 - 🔍 **Keyword search** — find verses by Indonesian keyword
 - 🤲 **Doa harian** — daily duas with Arabic, transliteration, and meaning
 - 🕌 **Jadwal sholat** — prayer times with the Kemenag calculation method
-- 🎤 **Latihan bacaan (tahsin practice)** — listen to the reciter, send a voice note of your own reading, then compare it with the reciter's audio
+- 🎤 **Latihan bacaan (tahsin practice)** — listen to the reciter, send a voice note of your own reading, and get **AI word-by-word correction** (score, missing words, different words) plus the reciter's audio for comparison
 
 ## Roadmap
 
-- **Phase 1 (current):** reading, listening, search, duas, prayer times, voice-note practice with reciter comparison
-- **Phase 2:** automatic AI correction of your recitation (word-by-word checking with speech recognition)
+- **Phase 1:** reading, listening, search, duas, prayer times, voice-note practice with reciter comparison
+- **Phase 2 (current):** automatic AI correction of your recitation — Whisper speech recognition checks your voice note word by word against the verse
 - **Phase 3:** khatam & memorization (hafalan) tracker, tajwid lessons, Qur'an quiz
 - **Phase 4:** semantic verse search with NLP
 
@@ -67,13 +67,16 @@ Or use the green **Code → Download ZIP** button on this page and extract it.
 python -m pip install -r requirements.txt
 ```
 
-### Step 5 — Add your bot token
+### Step 5 — Add your bot token (and AI correction key)
 
 Copy `.env.example` to `.env` and paste your real token:
 
 ```env
 TELEGRAM_BOT_TOKEN=123456789:AAE_your_real_token_here
+GROQ_API_KEY=your_groq_api_key_here
 ```
+
+The `GROQ_API_KEY` enables **phase 2 AI recitation correction**: when a user sends a voice note in `/latihan` mode, the bot transcribes it with Whisper and checks it word by word against the verse. Get a free key at [console.groq.com](https://console.groq.com) (sign up → API Keys → Create API Key). Without it, the bot still works — practice mode falls back to reciter comparison only. Alternatively, install `faster-whisper` to run speech recognition locally and offline.
 
 Never share this token or upload the `.env` file — the included `.gitignore` already prevents it from being committed.
 
