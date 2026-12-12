@@ -1,5 +1,7 @@
 # 🕌 TahsinKu — Sahabat Ngaji Digital
 
+> 📱 **Prefer a web app?** Try [TahsinKu Web](https://musyarraf.github.io/tahsinku-web/) — installable like an APK, no Play Store needed. Source: [musyarraf/tahsinku-web](https://github.com/musyarraf/tahsinku-web)
+
 A Telegram bot for **reading, listening to, and practicing Qur'an recitation (tahsin)**, built for Indonesian users. Read verses with the Kemenag translation, listen to murottal from well-known Arab reciters, and practice your own reading by voice note.
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?style=flat-square&logo=python&logoColor=white)
