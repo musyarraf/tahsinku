@@ -306,7 +306,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/doa — doa harian\n"
         "/jadwal — jadwal sholat\n"
         "/qari — pilih qari favoritmu\n"
-        "/latihan 1:1 — latihan membaca, kirim voice note bacaanmu\n"
+        "/latihan 1:1 — latihan membaca + koreksi AI\n"
+        "/khatam — progres khatam & streak baca\n"
+        "/hafalan — tracker hafalan & murojaah\n"
+        "/tajwid — belajar tajwid\n"
+        "/kuis — kuis tebak surah\n"
+        "/tema — ayat per tema (sabar, syukur, rezeki, ...)\n"
+        "/makna aku lagi gelisah — cari ayat sesuai perasaanmu\n"
         "/bantuan — bantuan",
         parse_mode=ParseMode.MARKDOWN,
     )
@@ -759,6 +765,532 @@ async def voice_received(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await _send_verse(update, context, surah_no, ayat_no)
 
 
+
+# --------------------------------------------------------------------------- #
+# Phase 3 & 4: khatam tracker, hafalan, tajwid, quiz, themes, semantic search
+# --------------------------------------------------------------------------- #
+
+SURAH_NAMES = [
+    "Al-Fatihah", "Al-Baqarah", "Ali 'Imran", "An-Nisa'", "Al-Ma'idah",
+    "Al-An'am", "Al-A'raf", "Al-Anfal", "At-Taubah", "Yunus", "Hud",
+    "Yusuf", "Ar-Ra'd", "Ibrahim", "Al-Hijr", "An-Nahl", "Al-Isra'",
+    "Al-Kahf", "Maryam", "Taha", "Al-Anbiya'", "Al-Hajj", "Al-Mu'minun",
+    "An-Nur", "Al-Furqan", "Asy-Syu'ara'", "An-Naml", "Al-Qasas",
+    "Al-'Ankabut", "Ar-Rum", "Luqman", "As-Sajdah", "Al-Ahzab", "Saba'",
+    "Fatir", "Yasin", "As-Saffat", "Sad", "Az-Zumar", "Gafir", "Fussilat",
+    "Asy-Syura", "Az-Zukhruf", "Ad-Dukhan", "Al-Jasiyah", "Al-Ahqaf",
+    "Muhammad", "Al-Fath", "Al-Hujurat", "Qaf", "Az-Zariyat", "At-Tur",
+    "An-Najm", "Al-Qamar", "Ar-Rahman", "Al-Waqi'ah", "Al-Hadid",
+    "Al-Mujadalah", "Al-Hasyr", "Al-Mumtahanah", "As-Saff", "Al-Jumu'ah",
+    "Al-Munafiqun", "At-Tagabun", "At-Talaq", "At-Tahrim", "Al-Mulk",
+    "Al-Qalam", "Al-Haqqah", "Al-Ma'arij", "Nuh", "Al-Jinn",
+    "Al-Muzzammil", "Al-Muddassir", "Al-Qiyamah", "Al-Insan",
+    "Al-Mursalat", "An-Naba'", "An-Nazi'at", "'Abasa", "At-Takwir",
+    "Al-Infitar", "Al-Mutaffifin", "Al-Insyiqaq", "Al-Buruj", "At-Tariq",
+    "Al-A'la", "Al-Gasyiyah", "Al-Fajr", "Al-Balad", "Asy-Syams",
+    "Al-Lail", "Ad-Duha", "Asy-Syarh", "At-Tin", "Al-'Alaq", "Al-Qadr",
+    "Al-Bayyinah", "Az-Zalzalah", "Al-'Adiyat", "Al-Qari'ah",
+    "At-Takasur", "Al-'Asr", "Al-Humazah", "Al-Fil", "Quraisy",
+    "Al-Ma'un", "Al-Kausar", "Al-Kafirun", "An-Nasr", "Al-Lahab",
+    "Al-Ikhlas", "Al-Falaq", "An-Nas",
+]
+SURAH_AYAT_COUNTS = [
+    7, 286, 200, 176, 120, 165, 206, 75, 129, 109, 123, 111, 43, 52, 99,
+    128, 111, 110, 98, 135, 112, 78, 118, 64, 77, 227, 93, 88, 69, 60,
+    34, 30, 73, 54, 45, 83, 182, 88, 75, 85, 54, 53, 89, 59, 37, 35, 38,
+    29, 18, 45, 60, 49, 62, 55, 78, 96, 29, 22, 24, 13, 14, 11, 11, 18,
+    12, 12, 30, 52, 52, 44, 28, 28, 20, 56, 40, 31, 50, 40, 46, 42, 29,
+    19, 36, 25, 22, 17, 19, 26, 30, 20, 15, 21, 11, 8, 8, 19, 5, 8, 8,
+    11, 11, 8, 3, 9, 5, 4, 7, 3, 6, 3, 5, 4, 5, 6,
+]
+TOTAL_VERSES = sum(SURAH_AYAT_COUNTS)  # 6236
+
+
+def verses_before(surah_no: int) -> int:
+    return sum(SURAH_AYAT_COUNTS[: surah_no - 1])
+
+
+def progress_percent(surah_no: int, ayat_no: int) -> float:
+    done = verses_before(surah_no) + ayat_no
+    return round(100 * done / TOTAL_VERSES, 2)
+
+
+# --- Khatam tracker -------------------------------------------------------- #
+
+
+async def khatam(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    cfg = user_cfg(context, update.effective_user.id)
+    state = cfg.get("khatam")
+    if not state:
+        await update.message.reply_text(
+            "📈 *Khatam Tracker*\n\n"
+            "Kamu belum menandai posisi bacaan. Mulai dengan menandai "
+            "ayat terakhir yang kamu baca, contoh:\n"
+            "/tandai 1:7\n\n"
+            "Lalu atur target khatam, contoh /target 30 (30 hari).",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+    surah_no, ayat_no = state["surah"], state["ayat"]
+    done = verses_before(surah_no) + ayat_no
+    percent = progress_percent(surah_no, ayat_no)
+    bar_filled = int(percent // 5)
+    bar = "█" * bar_filled + "░" * (20 - bar_filled)
+    lines = [
+        "📈 *Progres Khatammu*",
+        "",
+        f"Posisi terakhir: *QS. {SURAH_NAMES[surah_no - 1]} "
+        f"({surah_no}): {ayat_no}*",
+        f"{bar} {percent}%",
+        f"Sudah dibaca: {done} dari {TOTAL_VERSES} ayat",
+        f"Sisa: {TOTAL_VERSES - done} ayat",
+        f"🔥 Streak baca: {state.get('streak', 0)} hari",
+    ]
+    target_days = state.get("target_days")
+    if target_days:
+        per_day = -(-(TOTAL_VERSES - done) // target_days)
+        lines.append(
+            f"🎯 Target {target_days} hari: baca sekitar "
+            f"*{per_day} ayat per hari*"
+        )
+    lines.append("\nUpdate posisimu dengan /tandai <surah>:<ayat>.")
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+
+async def tandai(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    ref = parse_verse_ref(" ".join(context.args).strip())
+    if ref is None:
+        await update.message.reply_text(
+            "Formatnya: /tandai <surah>:<ayat>, contoh /tandai 2:100"
+        )
+        return
+    surah_no, ayat_no = ref
+    if ayat_no > SURAH_AYAT_COUNTS[surah_no - 1]:
+        await update.message.reply_text(
+            f"Surah {SURAH_NAMES[surah_no - 1]} hanya memiliki "
+            f"{SURAH_AYAT_COUNTS[surah_no - 1]} ayat."
+        )
+        return
+    cfg = user_cfg(context, update.effective_user.id)
+    state = cfg.setdefault("khatam", {})
+    today = datetime.now(TIMEZONE).date()
+    last = state.get("last_date")
+    if last == today.isoformat():
+        streak = state.get("streak", 1)
+    elif last == (today - timedelta(days=1)).isoformat():
+        streak = state.get("streak", 0) + 1
+    else:
+        streak = 1
+    state.update(
+        {"surah": surah_no, "ayat": ayat_no,
+         "last_date": today.isoformat(), "streak": streak}
+    )
+    save_settings(context.application.bot_data["settings"])
+    percent = progress_percent(surah_no, ayat_no)
+    await update.message.reply_text(
+        f"✅ Posisi bacaan ditandai: *QS. {SURAH_NAMES[surah_no - 1]} "
+        f"({surah_no}): {ayat_no}* — {percent}% Al-Quran.\n"
+        f"🔥 Streak: {streak} hari. Barakallahu fiik, lanjutkan!",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+async def target(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    arg = " ".join(context.args).strip()
+    if not arg.isdigit() or int(arg) < 1:
+        await update.message.reply_text(
+            "Formatnya: /target <jumlah hari>, contoh /target 30"
+        )
+        return
+    days = int(arg)
+    cfg = user_cfg(context, update.effective_user.id)
+    state = cfg.setdefault("khatam", {"surah": 1, "ayat": 0, "streak": 0})
+    state["target_days"] = days
+    save_settings(context.application.bot_data["settings"])
+    done = verses_before(state["surah"]) + state["ayat"]
+    per_day = -(-(TOTAL_VERSES - done) // days)
+    await update.message.reply_text(
+        f"🎯 Target khatam *{days} hari* ditetapkan. "
+        f"Kamu perlu membaca sekitar *{per_day} ayat per hari*. "
+        "Semangat, sedikit tapi istiqamah!",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+# --- Hafalan tracker ------------------------------------------------------- #
+
+
+async def hafal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    arg = " ".join(context.args).strip()
+    if not arg.isdigit() or not (1 <= int(arg) <= 114):
+        await update.message.reply_text(
+            "Formatnya: /hafal <nomor surah>, contoh /hafal 36 "
+            "(ketik lagi untuk membatalkan tanda hafal)"
+        )
+        return
+    number = int(arg)
+    cfg = user_cfg(context, update.effective_user.id)
+    hafalan = cfg.setdefault("hafalan", {})
+    key = str(number)
+    if key in hafalan:
+        del hafalan[key]
+        message = f"Tanda hafal Surah *{SURAH_NAMES[number - 1]}* dihapus."
+    else:
+        hafalan[key] = datetime.now(TIMEZONE).date().isoformat()
+        total = sum(SURAH_AYAT_COUNTS[int(k) - 1] for k in hafalan)
+        message = (
+            f"🌟 Masya Allah! Surah *{SURAH_NAMES[number - 1]}* "
+            f"ditandai sudah hafal.\nTotal hafalanmu: "
+            f"*{len(hafalan)} surah* ({total} ayat)."
+        )
+    save_settings(context.application.bot_data["settings"])
+    await update.message.reply_text(message, parse_mode=ParseMode.MARKDOWN)
+
+
+async def hafalan(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    cfg = user_cfg(context, update.effective_user.id)
+    hafalan = cfg.get("hafalan", {})
+    if not hafalan:
+        await update.message.reply_text(
+            "🧠 *Hafalan Tracker*\n\nKamu belum menandai hafalan. "
+            "Tandai surah yang sudah kamu hafal, contoh /hafal 112.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+    numbers = sorted(int(k) for k in hafalan)
+    total_verses = sum(SURAH_AYAT_COUNTS[n - 1] for n in numbers)
+    names = ", ".join(SURAH_NAMES[n - 1] for n in numbers)
+    await update.message.reply_text(
+        f"🧠 *Hafalanmu*\n\n"
+        f"*{len(numbers)} surah* ({total_verses} ayat, "
+        f"{round(100 * total_verses / TOTAL_VERSES, 2)}% Al-Quran)\n\n"
+        f"{names}\n\n"
+        "Jangan lupa murojaah: ketik /murojaah.",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+async def murojaah(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    cfg = user_cfg(context, update.effective_user.id)
+    hafalan = cfg.get("hafalan", {})
+    if not hafalan:
+        await update.message.reply_text(
+            "Kamu belum punya hafalan tercatat. Tandai dulu dengan "
+            "/hafal <nomor surah>."
+        )
+        return
+    # Suggest the surah reviewed longest ago.
+    number = min(hafalan, key=lambda k: hafalan[k])
+    number = int(number)
+    keyboard = [[
+        InlineKeyboardButton(
+            "✅ Sudah murojaah", callback_data=f"murojaah:{number}"
+        )
+    ]]
+    await update.message.reply_text(
+        f"🔁 *Murojaah hari ini:* Surah *{SURAH_NAMES[number - 1]}* "
+        f"({SURAH_AYAT_COUNTS[number - 1]} ayat).\n"
+        f"Terakhir dimurojaah: {hafalan[str(number)]}.\n\n"
+        f"Dengarkan murottalnya dengan /murottal {number}, "
+        "lalu tekan tombol di bawah setelah selesai.",
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def murojaah_done(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    number = int(query.data.split(":", 1)[1])
+    cfg = user_cfg(context, update.effective_user.id)
+    hafalan = cfg.setdefault("hafalan", {})
+    hafalan[str(number)] = datetime.now(TIMEZONE).date().isoformat()
+    save_settings(context.application.bot_data["settings"])
+    await query.edit_message_text(
+        f"✅ Murojaah Surah *{SURAH_NAMES[number - 1]}* tercatat hari ini. "
+        "Barakallahu fiik!",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+# --- Tajwid lessons -------------------------------------------------------- #
+
+TAJWID_LESSONS = {
+    "nun": (
+        "Nun Mati & Tanwin",
+        "Ada 4 hukum ketika nun mati (نْ) atau tanwin bertemu huruf hijaiyah:\n\n"
+        "1. *Izhar* (jelas) — bertemu ء ه ع ح غ خ. Contoh: مِنْ خَوْفٍ\n"
+        "2. *Idgham* (melebur) — bertemu ي ر م ل و ن. "
+        "Dengan dengung (ي ن م و), tanpa dengung (ل ر). Contoh: مَنْ يَعْمَلْ\n"
+        "3. *Iqlab* (berubah jadi mim) — bertemu ب. Contoh: مِنْ بَعْدِ\n"
+        "4. *Ikhfa* (samar, dengung) — bertemu 15 huruf sisanya. "
+        "Contoh: مِنْ قَبْلِ",
+    ),
+    "mim": (
+        "Mim Mati",
+        "Ada 3 hukum mim mati (مْ):\n\n"
+        "1. *Ikhfa Syafawi* — bertemu ب, dibaca samar dengan dengung. "
+        "Contoh: تَرْمِيهِمْ بِحِجَارَةٍ\n"
+        "2. *Idgham Mimi* — bertemu م, dilebur dengan dengung. "
+        "Contoh: لَهُمْ مَا يَشَاءُونَ\n"
+        "3. *Izhar Syafawi* — bertemu huruf selain ب dan م, dibaca jelas. "
+        "Contoh: هُمْ فِيهَا",
+    ),
+    "mad": (
+        "Mad (Panjang)",
+        "Mad adalah memanjangkan suara huruf mad (ا و ي):\n\n"
+        "1. *Mad Thabi'i* — panjang 2 harakat. Contoh: قَالَ، يَقُولُ، قِيلَ\n"
+        "2. *Mad Wajib Muttashil* — mad bertemu hamzah dalam satu kata, "
+        "panjang 4–5 harakat. Contoh: جَاءَ\n"
+        "3. *Mad Jaiz Munfashil* — mad bertemu hamzah di kata berikutnya, "
+        "panjang 2–5 harakat. Contoh: إِنَّا أَعْطَيْنَاكَ\n"
+        "4. *Mad 'Aridh Lissukun* — mad sebelum huruf yang diwaqafkan, "
+        "panjang 2, 4, atau 6 harakat. Contoh: الْعَالَمِينَ (saat berhenti)",
+    ),
+    "qalqalah": (
+        "Qalqalah",
+        "Qalqalah adalah pantulan suara pada huruf ق ط ب ج د ketika mati "
+        "atau diwaqafkan.\n\n"
+        "1. *Qalqalah Sughra* — di tengah kata. Contoh: يَجْعَلُونَ\n"
+        "2. *Qalqalah Kubra* — di akhir kata saat waqaf, pantulan lebih kuat. "
+        "Contoh: الْفَلَقِ (berhenti di ق)\n\n"
+        "Ingat hurufnya dengan kata: *قُطْبُ جَدٍ*.",
+    ),
+    "ghunnah": (
+        "Ghunnah (Dengung)",
+        "Ghunnah adalah suara dengung dari hidung, panjangnya 2 harakat.\n\n"
+        "Terjadi pada:\n"
+        "1. Nun dan mim yang bertasydid (نّ، مّ). Contoh: إِنَّ، ثُمَّ\n"
+        "2. Idgham bighunnah, ikhfa, iqlab, dan ikhfa syafawi.\n\n"
+        "Latih dengan menahan dengung sambil menghitung dua ketukan.",
+    ),
+    "aliflam": (
+        "Alif Lam (ال)",
+        "Ada 2 hukum alif lam:\n\n"
+        "1. *Al-Qamariyah* — lam dibaca jelas, bertemu huruf: "
+        "ا ب غ ح ج ك و خ ف ع ق ي م ه. Contoh: الْقَمَرُ، الْكِتَابُ\n"
+        "2. *Asy-Syamsiyah* — lam melebur ke huruf berikutnya (bertasydid), "
+        "bertemu huruf: ت ث د ذ ر ز س ش ص ض ط ظ ل ن. "
+        "Contoh: الشَّمْسُ، النَّاسُ",
+    ),
+}
+
+
+async def tajwid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    keyboard = [
+        [InlineKeyboardButton(title, callback_data=f"tajwid:{key}")]
+        for key, (title, _body) in TAJWID_LESSONS.items()
+    ]
+    await update.message.reply_text(
+        "🎓 *Belajar Tajwid*\nPilih materi yang mau kamu pelajari:",
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def tajwid_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    key = query.data.split(":", 1)[1]
+    lesson = TAJWID_LESSONS.get(key)
+    if lesson is None:
+        return
+    title, body = lesson
+    await query.edit_message_text(
+        f"🎓 *{title}*\n\n{body}\n\n"
+        "Latih langsung dengan /latihan <surah>:<ayat> dan dengarkan "
+        "contoh qari-nya. Ketik /tajwid untuk materi lain.",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+# --- Qur'an quiz ----------------------------------------------------------- #
+
+QUIZ_POOL = DAILY_VERSES + [
+    (1, 1), (1, 5), (2, 2), (36, 58), (55, 1), (67, 1), (78, 1),
+    (93, 1), (97, 1), (103, 1), (108, 1), (112, 1), (113, 1), (114, 1),
+    (18, 10), (19, 96), (21, 107), (24, 35), (31, 17), (40, 60),
+]
+
+
+async def kuis(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    surah_no, ayat_no = random.choice(QUIZ_POOL)
+    try:
+        surah = fetch_surah(surah_no)
+        ayat = next(a for a in surah["ayat"] if a["nomorAyat"] == ayat_no)
+    except (requests.RequestException, RuntimeError, StopIteration):
+        await update.message.reply_text(
+            "Maaf, soal kuis tidak bisa diambil sekarang. Coba lagi, ya."
+        )
+        return
+    others = random.sample(
+        [n for n in range(1, 115) if n != surah_no], 3
+    )
+    options = others + [surah_no]
+    random.shuffle(options)
+    keyboard = [
+        [
+            InlineKeyboardButton(
+                SURAH_NAMES[n - 1],
+                callback_data=f"kuis:{n}:{surah_no}:{ayat_no}",
+            )
+        ]
+        for n in options
+    ]
+    await update.message.reply_text(
+        "❓ *Kuis Quran*\n\n"
+        f"\"{ayat['teksIndonesia']}\"\n\n"
+        "Ayat di atas terdapat dalam surah apa?",
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def kuis_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    _tag, chosen, correct, ayat_no = query.data.split(":")
+    chosen, correct = int(chosen), int(correct)
+    cfg = user_cfg(context, update.effective_user.id)
+    cfg["quiz_total"] = cfg.get("quiz_total", 0) + 1
+    if chosen == correct:
+        cfg["quiz_correct"] = cfg.get("quiz_correct", 0) + 1
+        verdict = "✅ *Benar!* Masya Allah."
+    else:
+        verdict = (
+            f"❌ *Belum tepat.* Jawaban yang benar: "
+            f"Surah *{SURAH_NAMES[correct - 1]}*."
+        )
+    save_settings(context.application.bot_data["settings"])
+    await query.edit_message_text(
+        f"{verdict}\n\n"
+        f"Ayat itu adalah QS. {SURAH_NAMES[correct - 1]} "
+        f"({correct}): {ayat_no}.\n"
+        f"Skor kuismu: {cfg.get('quiz_correct', 0)} benar dari "
+        f"{cfg['quiz_total']} soal.\n\n"
+        "Ketik /kuis untuk soal berikutnya.",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+# --- Themes & semantic-style search (phase 4) ------------------------------ #
+
+THEMES = {
+    "sabar": [(2, 153), (2, 155), (3, 200), (39, 10), (94, 5)],
+    "syukur": [(14, 7), (2, 152), (16, 18), (31, 12)],
+    "rezeki": [(65, 3), (11, 6), (51, 58), (29, 60)],
+    "taubat": [(39, 53), (66, 8), (2, 222), (4, 110)],
+    "sedih": [(94, 6), (13, 28), (9, 40), (3, 139)],
+    "takut": [(2, 286), (3, 173), (65, 3)],
+    "ilmu": [(96, 1), (20, 114), (58, 11), (39, 9)],
+    "cinta": [(30, 21), (19, 96), (3, 31)],
+    "doa": [(40, 60), (2, 186), (7, 55)],
+    "ikhlas": [(98, 5), (39, 2), (6, 162)],
+}
+# Words users might type, mapped to a theme (meaning-based search).
+THEME_SYNONYMS = {
+    "gelisah": "sedih", "cemas": "sedih", "galau": "sedih",
+    "putus asa": "sedih", "lelah": "sedih", "capek": "sedih",
+    "khawatir": "takut", "cemas takut": "takut",
+    "uang": "rezeki", "miskin": "rezeki", "kerja": "rezeki",
+    "dosa": "taubat", "ampunan": "taubat", "menyesal": "taubat",
+    "belajar": "ilmu", "sekolah": "ilmu", "kuliah": "ilmu",
+    "jodoh": "cinta", "sayang": "cinta", "keluarga": "cinta",
+    "bersyukur": "syukur", "nikmat": "syukur",
+    "bersabar": "sabar", "ujian": "sabar", "musibah": "sabar",
+    "berdoa": "doa", "memohon": "doa",
+}
+
+
+async def _send_theme(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, theme: str
+) -> None:
+    refs = THEMES[theme]
+    lines = [f"🎯 *Ayat tentang {theme.title()}*\n"]
+    for surah_no, ayat_no in refs:
+        try:
+            surah = fetch_surah(surah_no)
+            ayat = next(
+                a for a in surah["ayat"] if a["nomorAyat"] == ayat_no
+            )
+            lines.append(
+                f"• *QS. {SURAH_NAMES[surah_no - 1]} "
+                f"({surah_no}): {ayat_no}* — {ayat['teksIndonesia']}"
+            )
+        except (requests.RequestException, RuntimeError, StopIteration):
+            lines.append(
+                f"• *QS. {SURAH_NAMES[surah_no - 1]} "
+                f"({surah_no}): {ayat_no}*"
+            )
+    lines.append("\nBaca lengkap + audio: /ayat <surah>:<ayat>.")
+    await update.message.reply_text(
+        "\n".join(lines)[:4000], parse_mode=ParseMode.MARKDOWN
+    )
+
+
+async def tema(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    arg = " ".join(context.args).strip().lower()
+    if arg in THEMES:
+        await _send_theme(update, context, arg)
+        return
+    keyboard = [
+        [InlineKeyboardButton(name.title(), callback_data=f"tema:{name}")]
+        for name in THEMES
+    ]
+    await update.message.reply_text(
+        "🎯 *Ayat per Tema*\nPilih tema yang kamu butuhkan hari ini:",
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def tema_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    theme = query.data.split(":", 1)[1]
+    if theme in THEMES:
+        # Reuse _send_theme via a light shim: reply in the same chat.
+        class _Shim:
+            message = query.message
+            effective_user = update.effective_user
+
+        await _send_theme(_Shim(), context, theme)
+
+
+async def makna(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Meaning-based verse search: theme/synonym aware, keyword fallback."""
+    query_text = " ".join(context.args).strip().lower()
+    if not query_text:
+        await update.message.reply_text(
+            "Formatnya: /makna <yang kamu rasakan/cari>, "
+            "contoh /makna aku lagi gelisah"
+        )
+        return
+    theme = None
+    if query_text in THEMES:
+        theme = query_text
+    else:
+        for phrase, mapped in THEME_SYNONYMS.items():
+            if phrase in query_text:
+                theme = mapped
+                break
+        if theme is None:
+            for name in THEMES:
+                if name in query_text:
+                    theme = name
+                    break
+    if theme is not None:
+        await update.message.reply_text(
+            f"💡 Ayat-ayat bertema *{theme}* ini semoga menguatkanmu:",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        await _send_theme(update, context, theme)
+        return
+    # Fallback: keyword search in the translation.
+    context.args = query_text.split()
+    await cari(update, context)
+
+
 # --------------------------------------------------------------------------- #
 # Entry point
 # --------------------------------------------------------------------------- #
@@ -785,7 +1317,21 @@ def main() -> None:
     app.add_handler(CommandHandler("jadwal", jadwal))
     app.add_handler(CommandHandler("qari", qari))
     app.add_handler(CommandHandler("latihan", latihan))
+    app.add_handler(CommandHandler("khatam", khatam))
+    app.add_handler(CommandHandler("tandai", tandai))
+    app.add_handler(CommandHandler("target", target))
+    app.add_handler(CommandHandler("hafal", hafal))
+    app.add_handler(CommandHandler("hafalan", hafalan))
+    app.add_handler(CommandHandler("murojaah", murojaah))
+    app.add_handler(CommandHandler("tajwid", tajwid))
+    app.add_handler(CommandHandler("kuis", kuis))
+    app.add_handler(CommandHandler("tema", tema))
+    app.add_handler(CommandHandler("makna", makna))
     app.add_handler(CallbackQueryHandler(qari_chosen, pattern=r"^qari:"))
+    app.add_handler(CallbackQueryHandler(murojaah_done, pattern=r"^murojaah:"))
+    app.add_handler(CallbackQueryHandler(tajwid_lesson, pattern=r"^tajwid:"))
+    app.add_handler(CallbackQueryHandler(kuis_answer, pattern=r"^kuis:"))
+    app.add_handler(CallbackQueryHandler(tema_chosen, pattern=r"^tema:"))
     app.add_handler(MessageHandler(filters.VOICE, voice_received))
 
     logger.info("TahsinKu bot is running. Press Ctrl+C to stop.")

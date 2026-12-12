@@ -6,7 +6,7 @@ A Telegram bot for **reading, listening to, and practicing Qur'an recitation (ta
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?style=flat-square&logo=telegram&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
-## Features (Phase 1)
+## Features
 
 - 🌅 **Ayat harian** — a verse of the day with translation and recitation audio
 - 📖 **Read any verse** — Arabic text, transliteration, Indonesian translation (Kemenag), and per-verse audio
@@ -16,13 +16,20 @@ A Telegram bot for **reading, listening to, and practicing Qur'an recitation (ta
 - 🤲 **Doa harian** — daily duas with Arabic, transliteration, and meaning
 - 🕌 **Jadwal sholat** — prayer times with the Kemenag calculation method
 - 🎤 **Latihan bacaan (tahsin practice)** — listen to the reciter, send a voice note of your own reading, and get **AI word-by-word correction** (score, missing words, different words) plus the reciter's audio for comparison
+- 📈 **Khatam tracker** — mark your last-read verse, see progress percentage and reading streak, set a khatam target
+- 🧠 **Hafalan tracker** — record memorized surahs and get daily murojaah (review) suggestions
+- 🎓 **Belajar tajwid** — bite-size lessons: nun mati, mim mati, mad, qalqalah, ghunnah, alif lam
+- ❓ **Kuis Quran** — guess the surah from a verse translation, with score tracking
+- 🎯 **Ayat per tema** — curated verses on patience, gratitude, sustenance, repentance, and more
+- 💡 **Pencarian makna** — describe what you feel ("aku lagi gelisah") and get verses that speak to it
 
 ## Roadmap
 
-- **Phase 1:** reading, listening, search, duas, prayer times, voice-note practice with reciter comparison
-- **Phase 2 (current):** automatic AI correction of your recitation — Whisper speech recognition checks your voice note word by word against the verse
-- **Phase 3:** khatam & memorization (hafalan) tracker, tajwid lessons, Qur'an quiz
-- **Phase 4:** semantic verse search with NLP
+- **Phase 1 ✅** Reading, listening, search, duas, prayer times, voice-note practice with reciter comparison
+- **Phase 2 ✅** Automatic AI correction of your recitation — Whisper speech recognition checks your voice note word by word against the verse
+- **Phase 3 ✅** Khatam & hafalan tracker with murojaah reminders, tajwid lessons, Qur'an quiz
+- **Phase 4 ✅** Theme-based and meaning-aware verse search ("aku lagi gelisah" → verses for a troubled heart)
+- **Next ideas:** deeper tajwid-level AI feedback, memorization scheduling, web companion app
 
 ## Commands
 
@@ -37,7 +44,17 @@ A Telegram bot for **reading, listening to, and practicing Qur'an recitation (ta
 | `/doa` | A daily dua |
 | `/jadwal` | Prayer times (add a city: `/jadwal Medan`) |
 | `/qari` | Choose your default reciter |
-| `/latihan 1:1` | Recitation practice with voice note |
+| `/latihan 1:1` | Recitation practice with AI correction |
+| `/khatam` | Khatam progress & reading streak |
+| `/tandai 2:100` | Mark your last-read verse |
+| `/target 30` | Set a khatam target (days) |
+| `/hafal 36` | Mark a surah as memorized |
+| `/hafalan` | Your memorization progress |
+| `/murojaah` | Today's review suggestion |
+| `/tajwid` | Tajwid lessons |
+| `/kuis` | Guess-the-surah quiz |
+| `/tema` | Verses by theme |
+| `/makna aku lagi gelisah` | Meaning-based verse search |
 | `/bantuan` | Help |
 
 ## How to Run Your Own
