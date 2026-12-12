@@ -1,0 +1,16 @@
+# Secrets — never commit your bot token
+.env
+
+# Runtime data
+user_settings.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
